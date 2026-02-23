@@ -7,7 +7,7 @@ st.set_page_config(page_title="Meu App Financeiro", page_icon="💰")
 
 DB_FILE = "meus_gastos.csv"
 
-# Inicializar arquivo com as novas colunas
+# Inicializar arquivo com a estrutura completa
 if not os.path.exists(DB_FILE):
     df = pd.DataFrame(columns=["Data", "Valor", "Detalhes", "Categoria", "Quinzena", "Tipo", "Status"])
     df.to_csv(DB_FILE, index=False)
@@ -18,43 +18,46 @@ def carregar_dados():
 df = carregar_dados()
 
 # --- LÓGICA DE SALDO ---
-# Entradas totais
+# Entradas totais (Renda)
 total_entradas = df[df["Tipo"] == "Entrada"]["Valor"].sum()
 # Saídas que já foram marcadas como PAGAS
 total_saidas_pagas = df[(df["Tipo"] == "Saída") & (df["Status"] == "Pago")]["Valor"].sum()
-# Contas que ainda vão vencer (Lançamentos Futuros)
+# Contas que ainda vão vencer (Lançamentos Futuros / Pendentes)
 total_pendente = df[(df["Tipo"] == "Saída") & (df["Status"] == "Pendente")]["Valor"].sum()
 
+# Cálculo do saldo atual disponível
 saldo_atual = total_entradas - total_saidas_pagas
 
 # --- INTERFACE: TOPO DO APP ---
 st.title("💸 Financeiro Pessoal")
 
-c1, c2 = st.columns(2)
-with c1:
+# Exibição dos cards de resumo
+col_a, col_b = st.columns(2)
+with col_a:
     st.metric("Saldo Atual", f"R$ {saldo_atual:,.2f}")
-with c2:
+with col_b:
     st.metric("A Pagar (Futuro)", f"R$ {total_pendente:,.2f}", delta_color="inverse")
 
 st.divider()
 
 # --- FORMULÁRIO DE LANÇAMENTO ---
-with st.expander("➕ Novo Lançamento / Lembrete"):
-    tipo = st.radio("O que deseja registrar?", ["Saída", "Entrada"], horizontal=True)
+with st.expander("➕ Novo Lançamento / Lembrete", expanded=False):
+    tipo = st.radio("Tipo de Operação", ["Saída", "Entrada"], horizontal=True)
     
     valor = st.number_input("Valor (R$)", min_value=0.0, format="%.2f")
     detalhes = st.text_input("Descrição (ex: Salário, Aluguel, Luz)")
     
-    col_a, col_b = st.columns(2)
-    with col_a:
+    c1, c2 = st.columns(2)
+    with c1:
         categoria = st.selectbox("Categoria", ["ESSENCIAL", "PESSOAL", "RESERVA", "OUTROS", "CARTÃO LÁYLA", "RENDA"])
-    with col_b:
+    with c2:
+        # Atualizado para Quinzenas conforme solicitado
         quinzena = st.selectbox("Período", ["1ª Quinzena", "2ª Quinzena"])
     
-    # Se for saída, perguntar se já pagou ou se é lembrete futuro
+    # Lógica de Status: Se for saída, pode ser pendente (futuro). Se for entrada, assume-se pago.
     status = "Pago"
     if tipo == "Saída":
-        ja_pago = st.checkbox("Já está pago?")
+        ja_pago = st.checkbox("Já foi pago?", value=True)
         status = "Pago" if ja_pago else "Pendente"
 
     if st.button("SALVAR NO APP", use_container_width=True):
@@ -69,26 +72,31 @@ with st.expander("➕ Novo Lançamento / Lembrete"):
         }
         df_novo = pd.concat([df, pd.DataFrame([nova_linha])], ignore_index=True)
         df_novo.to_csv(DB_FILE, index=False)
-        st.success("Registrado!")
+        st.success("Registrado com sucesso!")
         st.rerun()
 
-# --- VISUALIZAÇÃO ---
-tab1, tab2 = st.tabs(["🗓️ Lembretes/Futuro", "📋 Histórico Geral"])
+# --- VISUALIZAÇÃO E ABAS ---
+tab1, tab2 = st.tabs(["🗓️ Futuro / Lembretes", "📋 Histórico Geral"])
 
 with tab1:
-    st.subheader("Contas Pendentes")
-    pendentes = df[df["Status"] == "Pendente"]
+    st.subheader("Contas a Pagar")
+    pendentes = df[(df["Status"] == "Pendente") & (df["Tipo"] == "Saída")]
     if not pendentes.empty:
-        st.dataframe(pendentes[["Quinzena", "Detalhes", "Valor", "Categoria"]], use_container_width=True)
+        # Exibe apenas o que é importante para lembrete
+        st.table(pendentes[["Quinzena", "Detalhes", "Valor", "Categoria"]])
     else:
-        st.info("Nenhuma conta pendente para o futuro!")
+        st.info("Você não tem lançamentos futuros pendentes.")
 
 with tab2:
-    st.subheader("Todos os Lançamentos")
-    st.dataframe(df.sort_index(ascending=False), use_container_width=True)
+    st.subheader("Todos os Registros")
+    if not df.empty:
+        # Mostra o histórico invertido (mais recente primeiro)
+        st.dataframe(df.iloc[::-1], use_container_width=True)
+    else:
+        st.write("Nenhum dado cadastrado.")
 
-# Botão para limpar tudo (CUIDADO)
-if st.sidebar.button("Limpar Dados"):
+# Sidebar para funções extras
+if st.sidebar.button("🗑️ Limpar Todos os Dados"):
     if os.path.exists(DB_FILE):
         os.remove(DB_FILE)
         st.rerun()

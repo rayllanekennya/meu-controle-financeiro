@@ -7,62 +7,64 @@ st.set_page_config(page_title="Meu App Financeiro", page_icon="💰")
 
 DB_FILE = "meus_gastos.csv"
 
-# Inicializar arquivo com a estrutura completa
+# Estrutura com Data de Vencimento e Data de Registro
 if not os.path.exists(DB_FILE):
-    df = pd.DataFrame(columns=["Data", "Valor", "Detalhes", "Categoria", "Quinzena", "Tipo", "Status"])
+    df = pd.DataFrame(columns=["Data_Registro", "Vencimento", "Valor", "Detalhes", "Categoria", "Quinzena", "Tipo", "Status"])
     df.to_csv(DB_FILE, index=False)
 
 def carregar_dados():
-    return pd.read_csv(DB_FILE)
+    df_load = pd.read_csv(DB_FILE)
+    if "Vencimento" in df_load.columns:
+        df_load["Vencimento"] = pd.to_datetime(df_load["Vencimento"], errors='coerce')
+    return df_load
 
 df = carregar_dados()
 
-# --- LÓGICA DE SALDO ---
-# Entradas totais (Renda)
+# --- CÁLCULOS ---
 total_entradas = df[df["Tipo"] == "Entrada"]["Valor"].sum()
-# Saídas que já foram marcadas como PAGAS
 total_saidas_pagas = df[(df["Tipo"] == "Saída") & (df["Status"] == "Pago")]["Valor"].sum()
-# Contas que ainda vão vencer (Lançamentos Futuros / Pendentes)
 total_pendente = df[(df["Tipo"] == "Saída") & (df["Status"] == "Pendente")]["Valor"].sum()
-
-# Cálculo do saldo atual disponível
 saldo_atual = total_entradas - total_saidas_pagas
 
-# --- INTERFACE: TOPO DO APP ---
-st.title("💸 Financeiro Pessoal")
+# --- INTERFACE ---
+st.title("💸 Controle Financeiro Pró")
 
-# Exibição dos cards de resumo
-col_a, col_b = st.columns(2)
-with col_a:
-    st.metric("Saldo Atual", f"R$ {saldo_atual:,.2f}")
-with col_b:
-    st.metric("A Pagar (Futuro)", f"R$ {total_pendente:,.2f}", delta_color="inverse")
+c1, c2 = st.columns(2)
+with c1:
+    st.metric("Saldo Atual (em conta)", f"R$ {saldo_atual:,.2f}")
+with c2:
+    st.metric("Total a Pagar (Futuro)", f"R$ {total_pendente:,.2f}", delta_color="inverse")
 
 st.divider()
 
-# --- FORMULÁRIO DE LANÇAMENTO ---
-with st.expander("➕ Novo Lançamento / Lembrete", expanded=False):
-    tipo = st.radio("Tipo de Operação", ["Saída", "Entrada"], horizontal=True)
+# --- FORMULÁRIO ---
+with st.expander("➕ Novo Lançamento ou Lembrete Futuro", expanded=False):
+    tipo = st.radio("Tipo", ["Saída", "Entrada"], horizontal=True)
     
     valor = st.number_input("Valor (R$)", min_value=0.0, format="%.2f")
-    detalhes = st.text_input("Descrição (ex: Salário, Aluguel, Luz)")
+    detalhes = st.text_input("Descrição (ex: Aluguel, Internet, Salário)")
     
-    c1, c2 = st.columns(2)
-    with c1:
+    col1, col2 = st.columns(2)
+    with col1:
         categoria = st.selectbox("Categoria", ["ESSENCIAL", "PESSOAL", "RESERVA", "OUTROS", "CARTÃO LÁYLA", "RENDA"])
-    with c2:
-        # Atualizado para Quinzenas conforme solicitado
-        quinzena = st.selectbox("Período", ["1ª Quinzena", "2ª Quinzena"])
+    with col2:
+        quinzena = st.selectbox("Quinzena Referente", ["1ª Quinzena", "2ª Quinzena"])
     
-    # Lógica de Status: Se for saída, pode ser pendente (futuro). Se for entrada, assume-se pago.
     status = "Pago"
+    vencimento = None
+    
     if tipo == "Saída":
-        ja_pago = st.checkbox("Já foi pago?", value=True)
-        status = "Pago" if ja_pago else "Pendente"
+        opcao_gasto = st.radio("Status do Gasto", ["Já paguei", "Lançamento Futuro (Lembrete)"], horizontal=True)
+        if opcao_gasto == "Lançamento Futuro (Lembrete)":
+            status = "Pendente"
+            vencimento = st.date_input("Data de Vencimento", datetime.now())
+        else:
+            status = "Pago"
 
-    if st.button("SALVAR NO APP", use_container_width=True):
+    if st.button("SALVAR REGISTRO", use_container_width=True):
         nova_linha = {
-            "Data": datetime.now().strftime("%d/%m/%Y"),
+            "Data_Registro": datetime.now().strftime("%d/%m/%Y"),
+            "Vencimento": vencimento if vencimento else datetime.now().date(),
             "Valor": valor,
             "Detalhes": detalhes,
             "Categoria": categoria,
@@ -75,28 +77,31 @@ with st.expander("➕ Novo Lançamento / Lembrete", expanded=False):
         st.success("Registrado com sucesso!")
         st.rerun()
 
-# --- VISUALIZAÇÃO E ABAS ---
-tab1, tab2 = st.tabs(["🗓️ Futuro / Lembretes", "📋 Histórico Geral"])
+# --- VISUALIZAÇÃO ---
+tab1, tab2 = st.tabs(["🗓️ Lembretes / Futuros", "📋 Histórico Geral"])
 
 with tab1:
-    st.subheader("Contas a Pagar")
-    pendentes = df[(df["Status"] == "Pendente") & (df["Tipo"] == "Saída")]
+    st.subheader("Próximos Pagamentos")
+    # Filtra apenas saídas pendentes e ordena pela data de vencimento
+    pendentes = df[(df["Status"] == "Pendente")].sort_values(by="Vencimento")
+    
     if not pendentes.empty:
-        # Exibe apenas o que é importante para lembrete
-        st.table(pendentes[["Quinzena", "Detalhes", "Valor", "Categoria"]])
+        for _, row in pendentes.iterrows():
+            dias_restantes = (row['Vencimento'].date() - datetime.now().date()).days
+            cor = "red" if dias_restantes < 0 else "orange"
+            
+            st.warning(f"""
+            **{row['Detalhes']}** 💰 Valor: R$ {row['Valor']:.2f} | 📅 Vence em: {row['Vencimento'].strftime('%d/%m/%Y')}  
+            *{row['Quinzena']} - Categoria: {row['Categoria']}*
+            """)
     else:
-        st.info("Você não tem lançamentos futuros pendentes.")
+        st.info("Tudo em dia! Nenhum lançamento futuro encontrado.")
 
 with tab2:
-    st.subheader("Todos os Registros")
-    if not df.empty:
-        # Mostra o histórico invertido (mais recente primeiro)
-        st.dataframe(df.iloc[::-1], use_container_width=True)
-    else:
-        st.write("Nenhum dado cadastrado.")
+    st.subheader("Histórico Completo")
+    st.dataframe(df.sort_index(ascending=False), use_container_width=True)
 
-# Sidebar para funções extras
-if st.sidebar.button("🗑️ Limpar Todos os Dados"):
+if st.sidebar.button("🗑️ Limpar Tudo"):
     if os.path.exists(DB_FILE):
         os.remove(DB_FILE)
         st.rerun()

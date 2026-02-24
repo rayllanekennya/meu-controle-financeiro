@@ -7,27 +7,41 @@ st.set_page_config(page_title="Meu App Financeiro", page_icon="💰")
 
 DB_FILE = "meus_gastos.csv"
 
-# Estrutura com Data de Vencimento e Data de Registro
-if not os.path.exists(DB_FILE):
-    df = pd.DataFrame(columns=["Data_Registro", "Vencimento", "Valor", "Detalhes", "Categoria", "Quinzena", "Tipo", "Status"])
-    df.to_csv(DB_FILE, index=False)
+# 1. Definimos exatamente quais colunas o app PRECISA ter
+COLUNAS = ["Data_Registro", "Vencimento", "Valor", "Detalhes", "Categoria", "Quinzena", "Tipo", "Status"]
+
+# Criar arquivo novo se não existir ou se estiver vazio
+if not os.path.exists(DB_FILE) or os.stat(DB_FILE).st_size == 0:
+    df_init = pd.DataFrame(columns=COLUNAS)
+    df_init.to_csv(DB_FILE, index=False)
 
 def carregar_dados():
-    df_load = pd.read_csv(DB_FILE)
-    if "Vencimento" in df_load.columns:
+    try:
+        df_load = pd.read_csv(DB_FILE)
+        # Garantir que todas as colunas existam (evita o KeyError)
+        for col in COLUNAS:
+            if col not in df_load.columns:
+                df_load[col] = None
+        
+        # Converter datas com segurança
         df_load["Vencimento"] = pd.to_datetime(df_load["Vencimento"], errors='coerce')
-    return df_load
+        return df_load
+    except:
+        return pd.DataFrame(columns=COLUNAS)
 
 df = carregar_dados()
 
 # --- CÁLCULOS ---
+# Tratamos valores vazios como 0 para não dar erro no cálculo
+df['Valor'] = pd.to_numeric(df['Valor'], errors='coerce').fillna(0)
+
 total_entradas = df[df["Tipo"] == "Entrada"]["Valor"].sum()
 total_saidas_pagas = df[(df["Tipo"] == "Saída") & (df["Status"] == "Pago")]["Valor"].sum()
 total_pendente = df[(df["Tipo"] == "Saída") & (df["Status"] == "Pendente")]["Valor"].sum()
 saldo_atual = total_entradas - total_saidas_pagas
 
 # --- INTERFACE ---
-st.title("💸 Controle Financeiro")
+st.title("💸 Controle Financeiro Pró")
 
 c1, c2 = st.columns(2)
 with c1:
@@ -51,20 +65,20 @@ with st.expander("➕ Novo Lançamento ou Lembrete Futuro", expanded=False):
         quinzena = st.selectbox("Quinzena Referente", ["1ª Quinzena", "2ª Quinzena"])
     
     status = "Pago"
-    vencimento = None
+    vencimento_selecionado = datetime.now().date()
     
     if tipo == "Saída":
         opcao_gasto = st.radio("Status do Gasto", ["Já paguei", "Lançamento Futuro (Lembrete)"], horizontal=True)
         if opcao_gasto == "Lançamento Futuro (Lembrete)":
             status = "Pendente"
-            vencimento = st.date_input("Data de Vencimento", datetime.now())
+            vencimento_selecionado = st.date_input("Data de Vencimento", datetime.now())
         else:
             status = "Pago"
 
     if st.button("SALVAR REGISTRO", use_container_width=True):
         nova_linha = {
             "Data_Registro": datetime.now().strftime("%d/%m/%Y"),
-            "Vencimento": vencimento if vencimento else datetime.now().date(),
+            "Vencimento": vencimento_selecionado,
             "Valor": valor,
             "Detalhes": detalhes,
             "Categoria": categoria,
@@ -82,24 +96,33 @@ tab1, tab2 = st.tabs(["🗓️ Lembretes / Futuros", "📋 Histórico Geral"])
 
 with tab1:
     st.subheader("Próximos Pagamentos")
-    # Filtra apenas saídas pendentes e ordena pela data de vencimento
-    pendentes = df[(df["Status"] == "Pendente")].sort_values(by="Vencimento")
+    # Filtragem segura: remove datas nulas antes de ordenar
+    pendentes = df[df["Status"] == "Pendente"].copy()
     
     if not pendentes.empty:
+        pendentes = pendentes.sort_values(by="Vencimento")
         for _, row in pendentes.iterrows():
-            dias_restantes = (row['Vencimento'].date() - datetime.now().date()).days
-            cor = "red" if dias_restantes < 0 else "orange"
+            # Cálculo de dias para o vencimento
+            venc_dt = row['Vencimento'].date() if isinstance(row['Vencimento'], datetime) else row['Vencimento']
+            hoje = datetime.now().date()
+            dias_restantes = (venc_dt - hoje).days
             
-            st.warning(f"""
-            **{row['Detalhes']}** 💰 Valor: R$ {row['Valor']:.2f} | 📅 Vence em: {row['Vencimento'].strftime('%d/%m/%Y')}  
-            *{row['Quinzena']} - Categoria: {row['Categoria']}*
-            """)
+            label_data = venc_dt.strftime('%d/%m/%Y')
+            if dias_restantes < 0:
+                st.error(f"🚨 **ATRASADO:** {row['Detalhes']} - R$ {row['Valor']:.2f} (Venceu em {label_data})")
+            elif dias_restantes <= 2:
+                st.warning(f"⚠️ **VENCE LOGO:** {row['Detalhes']} - R$ {row['Valor']:.2f} (Vence em {label_data})")
+            else:
+                st.info(f"📅 **FUTURO:** {row['Detalhes']} - R$ {row['Valor']:.2f} (Vence em {label_data})")
     else:
-        st.info("Tudo em dia! Nenhum lançamento futuro encontrado.")
+        st.write("Nenhum lançamento futuro pendente.")
 
 with tab2:
     st.subheader("Histórico Completo")
-    st.dataframe(df.sort_index(ascending=False), use_container_width=True)
+    # Exibe o histórico formatando a data de vencimento para aparecer bonitinho
+    df_display = df.copy()
+    df_display['Vencimento'] = df_display['Vencimento'].dt.strftime('%d/%m/%Y')
+    st.dataframe(df_display.iloc[::-1], use_container_width=True)
 
 if st.sidebar.button("🗑️ Limpar Tudo"):
     if os.path.exists(DB_FILE):

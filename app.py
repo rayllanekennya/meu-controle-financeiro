@@ -27,7 +27,7 @@ total_pendente = df[(df["Tipo"] == "Saída") & (df["Status"] == "Pendente")]["Va
 saldo_atual = total_entradas - total_saidas_pagas
 
 # --- INTERFACE ---
-st.title("💸 Controle Financeiro Pró")
+st.title("💸 Controle Financeiro")
 
 c1, c2 = st.columns(2)
 with c1:
